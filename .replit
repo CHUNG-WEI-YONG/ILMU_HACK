@@ -1,0 +1,9 @@
+entrypoint = "app.py"
+modules = ["python-3.11"]
+run = "python app.py --hosted --port 8080"
+[[ports]]
+localPort = 8080
+externalPort = 80
+[[ports]]
+localPort = 8766
+

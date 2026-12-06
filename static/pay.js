@@ -1,0 +1,7 @@
+const [id,token,amount]=location.hash.slice(1).split("/");
+const buttons=[...document.querySelectorAll("button")];
+async function request(path,extra){const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,token,...extra})});const d=await r.json();if(!r.ok)throw Error(d.error);return d}
+function status(value){document.getElementById("result").textContent=value==="pending"?"":value+". Return to Kawan and choose Check payment & orders.";buttons.forEach(b=>b.disabled=value!=="pending")}
+buttons.forEach(b=>{b.disabled=true;b.onclick=async()=>{buttons.forEach(x=>x.disabled=true);try{const d=await request("/checkout/decision",{decision:b.dataset.choice});status(d.status);if(d.status==="paid"){const r=await fetch("/api/plans/"+id.split(".")[0]+"/sync",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});const order=await r.json();document.getElementById("result").textContent=order.status==="completed"?"Payment approved and demo reservations confirmed. Return to Payments for receipts.":"Payment approved. Check order status in Payments."}}catch(e){document.getElementById("result").textContent=e.message+" Reload to check."}}});
+request("/checkout/details",{}).then(d=>{document.getElementById("amount").textContent="RM "+(d.amount/100).toFixed(2);status(d.status)}).catch(e=>document.getElementById("result").textContent=e.message);
+
