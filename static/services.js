@@ -20,7 +20,8 @@ let locationRequest=0;
 const dialog=$("area-dialog");
 function setArea(value){
   window.kawanArea=value.trim();
-  document.querySelector(".area-label").textContent=value?"Planning around "+value:"No area selected";
+  document.querySelector(".area-label").textContent=value||"Add area";
+  document.querySelector(".tool[data-area]")?.classList.toggle("has-area",!!value);window.renderFacts?.();
   if(location.hash==="#food")$("delivery").value=value;
   if(location.hash==="#rides")$("pickup").value=value;
   dialog.close();
