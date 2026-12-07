@@ -21,6 +21,12 @@ def one_sentence(text,limit=240):
     cut=max(first.rfind(mark,0,limit) for mark in (". ","! ","? ","。","！","？"))
     return first[:cut+1].strip() if cut>40 else first[:limit].rsplit(" ",1)[0]+"…"
 
+def reply_language(prompt):
+    """Name the reply language explicitly; the model otherwise sometimes guesses wrong."""
+    if re.search(r"[\u3400-\u9fff]",prompt):return "Simplified Chinese"
+    if re.search(r"\b(?:saya|esok|ke|dari|nak|mahu|makan|lapangan terbang|tolong|pergi|naik)\b",prompt,re.I):return "Bahasa Melayu"
+    return "English"
+
 def voucher(item,slot):
     eligible=[v for v in VOUCHERS if item["amount"]>=v["minimum"] and (v["code"]!="DINNER3" or slot=="Dinner")]
     return max(eligible,key=lambda v:v["discount"],default=None)
@@ -152,7 +158,7 @@ def prepare(prompt,memory,settings=None):
     if base("model"):
         try:
             result=remote("model","/chat/completions",{"model":os.environ["KAWAN_MODEL_NAME"],"stream":False,"messages":[
-                {"role":"system","content":"You are Kawan. Summarize this verified draft in the user's language in ONE sentence under 25 words. Mention the most important assumption. Do not list times, steps or prices: the app already shows the timetable. Never claim completion, invent availability, alter prices or times, or assert access to a real user account. Reply as plain text."},
+                {"role":"system","content":"You are Kawan. Summarize this verified draft in "+reply_language(prompt)+" in ONE sentence under 25 words. Mention the most important assumption. Do not list times, steps or prices: the app already shows the timetable. Never claim completion, invent availability, alter prices or times, or assert access to a real user account. Reply as plain text."},
                 {"role":"user","content":json.dumps({"request":prompt,"verified_plan":answer},ensure_ascii=False)}]})
             note=one_sentence(result["choices"][0]["message"]["content"])
             if note:answer=note+"\n\n"+answer

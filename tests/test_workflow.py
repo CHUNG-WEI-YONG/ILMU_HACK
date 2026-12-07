@@ -271,6 +271,9 @@ class Workflow(unittest.TestCase):
 
     def test_model_summary_is_one_sentence(self):
         import workflows
+        self.assertEqual(workflows.reply_language("Tomorrow I go to the airport at 2pm"),"English")
+        self.assertEqual(workflows.reply_language("明天我去机场"),"Simplified Chinese")
+        self.assertEqual(workflows.reply_language("Esok saya pergi ke lapangan terbang"),"Bahasa Melayu")
         self.assertEqual(workflows.one_sentence("Two meals and a ride. Details:\n- 08:00 Breakfast"),"Two meals and a ride.")
         long="A"*50+". "+"B"*300
         self.assertEqual(workflows.one_sentence(long),"A"*50+".")
