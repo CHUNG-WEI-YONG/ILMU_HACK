@@ -228,6 +228,33 @@ class Workflow(unittest.TestCase):
             self.assertEqual(app.read_plan(self.draft("Find chicken rice"))["total"],1250)
             self.assertEqual(calls[0]["model"],"test-model")
 
+    def test_chat_ride_booking_is_payable(self):
+        order=app.read_plan(self.draft("Book a Grab from UTM to JB Sentral at 3pm"))
+        self.assertEqual(order["status"],"draft")
+        self.assertEqual(order["items"][0]["details"],{"pickup":"UTM","destination":"JB Sentral"})
+        oid,token=self.checkout(order["id"])
+        self.post("/checkout/decision",{"id":oid,"token":token,"decision":"paid"})
+        self.assertEqual(self.post("/api/plans/"+order["id"]+"/sync",{})[1]["status"],"completed")
+        self.assertEqual(app.read_plan(self.draft("从UTM打车到新山关卡"))["items"][0]["details"]["destination"],"新山关卡")
+        self.assertEqual(app.read_plan(self.draft("Grab from UTM to JB Sentral under RM10"))["items"],[])
+        self.assertEqual(app.read_plan(self.draft("I need a taxi to KL Sentral"))["items"],[])
+
+    def test_feedback_and_insights(self):
+        pid=self.draft("Find chicken rice")
+        self.assertEqual(self.post("/api/feedback",{"id":pid,"rating":1,"comment":"Quick and easy"}),(200,{"saved":True}))
+        self.assertEqual(self.post("/api/feedback",{"id":pid,"rating":5})[0],400)
+        self.assertEqual(self.post("/api/feedback",{"id":"0"*24,"rating":1})[0],404)
+        self.assertEqual(request(app.APP+"/api/state")[1]["feedback"][pid],1)
+        stats=request(app.APP+"/api/insights")[1]
+        self.assertGreaterEqual(stats["plans"],1)
+        self.assertIn("Quick and easy",[c["comment"] for c in stats["comments"]])
+
+    def test_model_summary_is_one_sentence(self):
+        import workflows
+        self.assertEqual(workflows.one_sentence("Two meals and a ride. Details:\n- 08:00 Breakfast"),"Two meals and a ride.")
+        long="A"*50+". "+"B"*300
+        self.assertEqual(workflows.one_sentence(long),"A"*50+".")
+
     def test_dotenv_server_settings(self):
         from config import configure
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{},clear=True):

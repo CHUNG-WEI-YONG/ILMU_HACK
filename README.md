@@ -2,6 +2,14 @@
 
 Run a deployable hackathon website with a companion, persistent preferences, multi-service plans, activity history, three merchant APIs and a separate payment sandbox. Requires Python 3.10 or later. Includes all frontend assets. Install requirements.txt for optional background notifications.
 
+## What's new in v6
+
+- **Book rides by chat.** "Book a Grab from UTM to JB Sentral", "dari UTM ke JB Sentral naik grab" or "从UTM打车到新山关卡" now produce a payable demo ride. A missing pickup or destination gets one clear follow-up question.
+- **Readable itineraries.** Airport-day plans render as a dated timeline with a weather note. The ILMU summary is trimmed to one sentence, so it no longer repeats or cuts off the timetable.
+- **Smoother checkout.** The checkout page lists every item. When you return to Kawan, payment status updates on its own, without pressing a button.
+- **One-tap examples, visible errors and a loading state.** Example chips run immediately. Errors appear as a toast. A thinking indicator shows while ILMU plans. On phones, the input appears first.
+- **Real-user evidence.** Each plan asks "Was this helpful?" and accepts an optional comment. Open **Usage insights** in the footer (`/#insights`, `GET /api/insights`) to see anonymous counts of visitors, plans, paid orders, reminders and ratings, plus recent comments. No prompt text is stored in insights.
+
 ## Companion walkthrough
 
 - Try "Order GrabFood for tonight and apply all eligible vouchers". The simulated wallet selects the best eligible non-stackable discount in sen. Demo vouchers are reusable sample offers and do not access a real Grab account. The verified dinner quote is available even if ILMU does not return valid structured output.

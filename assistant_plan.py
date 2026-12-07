@@ -23,6 +23,13 @@ def flight_rows(prompt, rows):
         return arrow and end.strip()==destination and (not origin or start.strip()==origin)
     return [r for r in rows if matches(r)]
 
+def model_preferences(memory):
+    """Label preferences clearly: "name" is the companion's name, not the user's."""
+    prefs={"companion_name":memory.get("name") or "Pip","prefers_mild_food":bool(memory.get("mild")),
+           "usual_budget_rm":round(memory["budget"]/100,2) if memory.get("budget") else None}
+    if memory.get("user_selected_area"):prefs["user_area"]=memory["user_selected_area"]
+    return prefs
+
 def respond(prompt, memory):
     online=bool(os.getenv("KAWAN_MODEL_URL"))
     keys=list(WORDS) if online else [k for k,w in WORDS.items() if re.search(w,prompt,re.I)]
@@ -45,10 +52,10 @@ def respond(prompt, memory):
         catalog=[]
     caution="No matching bookable flight is available in this demo. The flight catalog has no verified dates or departure times."
     if online:
-        instruction="""You are Kawan, a Malaysian personal companion. Reply in the user's language. Return one JSON object with answer (one short sentence, ideally under 25 words, with the answer or next action first) and selections (array of {provider,id}). For a trip, outing, or multi-step goal, decompose it into an ordered tasks array of {time,action}, covering preparation, transport, meals, weather if relevant and schedule dependencies. Label estimated times and unknown weather. Only catalog selections can be purchased. Answer non-shopping questions normally with empty selections. Do not repeat the request or list the same tasks and prices in the answer. Mention one essential assumption or ask one necessary question. For travel preserve departure, destination, local date and time. Distinguish going to the airport from booking a ticket. Ask for a pickup location if needed. Explain what can be planned when inventory is unavailable. Only select exact offers matching an explicit purchase or product lookup. If uncertain or incompatible use []. Do not invent availability, prices, bookings, confirmations, actual traffic or schedules. An empty catalog permits advice only. No operation has been executed."""
+        instruction="""You are Kawan, a Malaysian personal companion. preferences.companion_name is YOUR name; never call the user by it. Reply in the user's language. Return one JSON object with answer (one short sentence, ideally under 25 words, with the answer or next action first) and selections (array of {provider,id}). For a trip, outing, or multi-step goal, decompose it into an ordered tasks array of {time,action}, covering preparation, transport, meals, weather if relevant and schedule dependencies. Label estimated times and unknown weather. Only catalog selections can be purchased. Answer non-shopping questions normally with empty selections. Do not repeat the request or list the same tasks and prices in the answer. Mention one essential assumption or ask one necessary question. For travel preserve departure, destination, local date and time. Distinguish going to the airport from booking a ticket. Ask for a pickup location if needed. Explain what can be planned when inventory is unavailable. Only select exact offers matching an explicit purchase or product lookup. If uncertain or incompatible use []. Do not invent availability, prices, bookings, confirmations, actual traffic or schedules. An empty catalog permits advice only. No operation has been executed."""
         try:
             result=remote("model","/chat/completions",{"model":os.environ["KAWAN_MODEL_NAME"],"messages":[
-                {"role":"system","content":instruction},{"role":"user","content":json.dumps(dict(request=prompt,local_time=datetime.now(timezone(timedelta(hours=8))).isoformat(),preferences=memory,catalog=catalog),ensure_ascii=False)}],
+                {"role":"system","content":instruction},{"role":"user","content":json.dumps(dict(request=prompt,local_time=datetime.now(timezone(timedelta(hours=8))).isoformat(),preferences=model_preferences(memory),catalog=catalog),ensure_ascii=False)}],
                 "response_format":{"type":"json_object"},"stream":False})
             content=result["choices"][0]["message"]["content"]
             if isinstance(content,list):
@@ -76,6 +83,11 @@ def respond(prompt, memory):
                     if item not in items:items.append(item)
             if len({r["provider"] for r in items})!=len(items):
                 raise ValueError
+            routes=[r for r in catalog if r["provider"]=="airasia"]
+            if not items and not flight_blocked and len(routes)==1:
+                # An explicit route lookup with exactly one verified sample should stay payable.
+                items=[routes[0]]
+                answer=answer.strip()+"\n\nThe demo has one matching route: "+routes[0]["title"]+". Review it below before paying."
         except HTTPError as err:
             raise ValueError("The companion is temporarily unavailable. Please try again later.") from err
         except OSError as err:

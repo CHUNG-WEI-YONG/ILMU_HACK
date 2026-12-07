@@ -25,6 +25,7 @@ from assistant_plan import respond, flight_rows
 from config import configure
 import providers as p
 import alarms
+import insights
 import workflows
 
 ROOT = Path(__file__).resolve().parent
@@ -83,7 +84,10 @@ def draft(data):
         with transaction() as db:
             db.execute("INSERT INTO planning_errors VALUES(?,?)",(key,message))
         raise Problem(message) from err
-    return save_plan(prompt,answer,items,key,reminder=alarm if alarm and alarm["status"]!="info" else None)
+    saved=save_plan(prompt,answer,items,key,reminder=alarm if alarm and alarm["status"]!="info" else None)
+    insights.log("plan","+".join(sorted({i["provider"] for i in items})) or ("reminder" if alarm else "chat"))
+    if alarm and alarm["status"]=="saved":insights.log("reminder")
+    return saved
 
 def store_reminder(db,pid,reminder):
     if reminder["status"]=="saved":
@@ -103,6 +107,7 @@ def finish_reminder(pid,data):
             spec.update(status="saved",due=int(date.timestamp()))
             store_reminder(db,pid,spec)
             db.execute("UPDATE responses SET answer='Reminder saved.' WHERE id=?",(pid,))
+            insights.log("reminder")
     return {"id":pid}
 
 def save_plan(prompt,answer,items,key=None,reminder=None):
@@ -252,7 +257,9 @@ def checkout(pid, start):
                 return read_plan(pid)
         status="completed"
     with transaction() as db:
-        db.execute("UPDATE plans SET status=? WHERE id=?",(status,pid))
+        changed=db.execute("UPDATE plans SET status=? WHERE id=? AND status<>?",(status,pid,status)).rowcount
+    if changed and status=="completed":
+        insights.log("order","+".join(sorted({i["provider"] for i in order["items"]})))
     return read_plan(pid)
 
 class Handler(BaseHTTPRequestHandler):
@@ -312,7 +319,7 @@ class Handler(BaseHTTPRequestHandler):
         if not post and path=="/api/state":
             with transaction() as db:
                 ids=[r[0] for r in db.execute("SELECT id FROM plans ORDER BY rowid DESC LIMIT 50")]
-            return self.output(dict(memory=memory(),plans=[read_plan(i) for i in ids],providers={k:("Demo" if p.base(k).startswith(DEMO+"/") else "Configured") for k in p.NAMES},model="ILMU companion" if p.base("model") else "Demo companion"))
+            return self.output(dict(memory=memory(),plans=[read_plan(i) for i in ids],feedback=insights.ratings(),providers={k:("Demo" if p.base(k).startswith(DEMO+"/") else "Configured") for k in p.NAMES},model="ILMU companion" if p.base("model") else "Demo companion"))
         if post and path=="/api/preferences":
             name=data.get("name","").strip()
             budget=data.get("budget")
@@ -328,7 +335,15 @@ class Handler(BaseHTTPRequestHandler):
         if path=="/api/reminders" and not post:
             return self.output({"alarms":alarms.listing(),"push_key":self.server.push_key if hasattr(self.server,"push_key") else ""})
         if post and path=="/api/reminders":
-            return self.output({"id":alarms.add(data["due"],data["title"])})
+            ident=alarms.add(data["due"],data["title"])
+            insights.log("reminder")
+            return self.output({"id":ident})
+        if post and path=="/api/feedback":
+            pid=data.get("id","")
+            require(re.fullmatch("[a-f0-9]{24}",pid) and read_plan(pid),"Plan not found",404)
+            return self.output(insights.rate(pid,data.get("rating"),data.get("comment","")))
+        if not post and path=="/api/insights":
+            return self.output(insights.summary())
         if post and path=="/api/reminders/due":
             return self.output({"alerts":alarms.claim_due()})
         if post and path=="/api/reminders/subscribe":
@@ -353,7 +368,9 @@ class Handler(BaseHTTPRequestHandler):
         m=re.fullmatch(r"/api/plans/([a-f0-9]{24})/(checkout|sync)",path)
         if post and m:
             return self.output(checkout(m[1],m[2]=="checkout"))
-        return self.asset(path,post,["index.html","style.css","ui.js","voice.js","services.js","extras.js","sw.js"])
+        if not post and path in ("/","/index.html"):
+            insights.log("visit")
+        return self.asset(path,post,["index.html","style.css","ui.js","voice.js","services.js","extras.js","insights.js","sw.js"])
     def asset(self,path,post,allowed):
         name=path.lstrip("/") or "index.html"
         require(not post and name in allowed,"Not found",404)
@@ -452,6 +469,7 @@ def servers(port=None, sandbox_port=None, hosted=False):
     global APP,DEMO
     init()
     alarms.init()
+    insights.init()
     with bind_listener("Website", "0.0.0.0" if hosted else "127.0.0.1",
                        8765 if port is None else port, port is None and not hosted) as main, \
          bind_listener("Demo API", "127.0.0.1", 8766 if sandbox_port is None else sandbox_port,
