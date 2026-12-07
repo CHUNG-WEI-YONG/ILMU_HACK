@@ -30,8 +30,10 @@ def model_preferences(memory):
     if memory.get("user_selected_area"):prefs["user_area"]=memory["user_selected_area"]
     return prefs
 
-def respond(prompt, memory):
-    online=bool(os.getenv("KAWAN_MODEL_URL"))
+OFFLINE_NOTE="ILMU did not respond in time, so I matched the demo catalog directly."
+
+def respond(prompt, memory, use_model=None):
+    online=bool(os.getenv("KAWAN_MODEL_URL")) if use_model is None else use_model
     keys=list(WORDS) if online else [k for k,w in WORDS.items() if re.search(w,prompt,re.I)]
     ride_request=bool(re.search(r"\b(ride|taxi|e-hailing|grabcar)\b|\bgrab\s+(?:ride|to)\b|叫车",prompt,re.I))
     if ride_request and not online:
@@ -88,13 +90,18 @@ def respond(prompt, memory):
                 # An explicit route lookup with exactly one verified sample should stay payable.
                 items=[routes[0]]
                 answer=answer.strip()+"\n\nThe demo has one matching route: "+routes[0]["title"]+". Review it below before paying."
-        except HTTPError as err:
-            raise ValueError("The companion is temporarily unavailable. Please try again later.") from err
-        except OSError as err:
-            raise ValueError("The companion could not connect. Please try again later.") from err
+        except OSError as err:  # includes HTTPError and timeouts
+            print("ILMU unavailable, using catalog fallback:",type(err).__name__,flush=True)
+            answer,items=respond(prompt,memory,use_model=False)
+            return answer+"\n\n"+OFFLINE_NOTE,items
         except (ValueError,KeyError,TypeError,IndexError,AttributeError) as err:
             print("Planner response failed catalog/schema validation:",type(err).__name__,flush=True)
             if flight_blocked:return caution,[]
+            if isinstance(err,json.JSONDecodeError):
+                # Unreadable output: answer from the catalog. Invalid offer IDs never get substituted.
+                answer,items=respond(prompt,memory,use_model=False)
+                if items:
+                    return answer,items
             return "I could not match the generated response to verified offers. Open the relevant demo service below to choose an item. No order was placed.",[]
         if flight_blocked:
             answer=answer.strip()+"\n\n"+caution

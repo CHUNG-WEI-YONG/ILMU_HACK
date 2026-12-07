@@ -10,6 +10,11 @@ Run a deployable hackathon website with a companion, persistent preferences, mul
 - **One-tap examples, visible errors and a loading state.** Example chips run immediately. Errors appear as a toast. A thinking indicator shows while ILMU plans. On phones, the input appears first.
 - **Real-user evidence.** Each plan asks "Was this helpful?" and accepts an optional comment. Open **Usage insights** in the footer (`/#insights`, `GET /api/insights`) to see anonymous counts of visitors, plans, paid orders, reminders and ratings, plus recent comments. No prompt text is stored in insights.
 
+- **Resilient to ILMU outages.** If ILMU fails or exceeds `KAWAN_MODEL_TIMEOUT` (30 s by default), Kawan answers from the demo catalog and labels the answer accordingly. Offer IDs the model made up are still never substituted.
+- **No cold starts on Render.** In hosted mode Kawan pings its own `/health` every 10 minutes, using `RENDER_EXTERNAL_URL` or `KAWAN_KEEPALIVE_URL`, so the free instance stays awake. Set `KAWAN_KEEPALIVE=0` to turn this off.
+- **Quota protection.** Each visitor can make `KAWAN_RATE_LIMIT` plan requests (30 by default) per 10 minutes.
+- **Installable.** On a phone, choose "Add to Home screen" to open Kawan like an app.
+
 ## Companion walkthrough
 
 - Try "Order GrabFood for tonight and apply all eligible vouchers". The simulated wallet selects the best eligible non-stackable discount in sen. Demo vouchers are reusable sample offers and do not access a real Grab account. The verified dinner quote is available even if ILMU does not return valid structured output.

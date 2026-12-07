@@ -249,6 +249,26 @@ class Workflow(unittest.TestCase):
         self.assertGreaterEqual(stats["plans"],1)
         self.assertIn("Quick and easy",[c["comment"] for c in stats["comments"]])
 
+    def test_ilmu_outage_falls_back_to_catalog(self):
+        import assistant_plan
+        def down(*args,**kwargs):
+            raise TimeoutError("model timed out")
+        with patch.dict(os.environ,{"KAWAN_MODEL_URL":"https://example.com/v1","KAWAN_MODEL_NAME":"m"}),patch.object(assistant_plan,"remote",down):
+            answer,items=assistant_plan.respond("Find chicken rice",app.memory())
+        self.assertEqual([i["id"] for i in items],["g1"])
+        self.assertIn(assistant_plan.OFFLINE_NOTE,answer)
+        bad={"choices":[{"message":{"content":"{not json"}}]}
+        with patch.dict(os.environ,{"KAWAN_MODEL_URL":"https://example.com/v1","KAWAN_MODEL_NAME":"m"}),patch.object(assistant_plan,"remote",return_value=bad):
+            self.assertEqual(assistant_plan.respond("{chicken rice",app.memory())[1][0]["id"],"g1")
+
+    def test_rate_limit_and_pwa_assets(self):
+        with patch.object(app,"RATE_LIMIT",2):
+            self.assertEqual([app.allow_request("rate-test") for _ in range(3)],[True,True,False])
+        self.assertTrue(app.allow_request("someone-else"))
+        with urllib.request.urlopen(app.APP+"/manifest.webmanifest",timeout=10) as r:
+            self.assertTrue(r.headers["Content-Type"].startswith("application/manifest+json"))
+            self.assertEqual(json.load(r)["short_name"],"Kawan")
+
     def test_model_summary_is_one_sentence(self):
         import workflows
         self.assertEqual(workflows.one_sentence("Two meals and a ride. Details:\n- 08:00 Breakfast"),"Two meals and a ride.")
