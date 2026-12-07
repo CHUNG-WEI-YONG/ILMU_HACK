@@ -82,10 +82,31 @@ function thinking(){
  const steps=["Checking merchant catalogs…","Comparing prices in sen…","Checking your budget and preferences…","Putting your plan together…"];
  let i=0;return setInterval(()=>{const el=$("think-line");if(el)el.textContent=steps[i++%steps.length]},1600);
 }
+function howItWorks(){
+ return '<ol class="how" aria-label="How Kawan works"><li><b>Ask in your own words</b><span>English, Bahasa Melayu or 中文 — type or speak.</span></li><li><b>Review one plan</b><span>Prices, vouchers, timing and your budget, checked for you.</span></li><li><b>Approve once</b><span>One test payment books every service together.</span></li></ol>';
+}
+function stepper(status){
+ const at={draft:0,checkout:1,declined:1,completed:3}[status]??0;
+ return '<ol class="stepper'+(status==="declined"?" failed":"")+'" aria-label="Progress">'+["Review plan","Pay once","Confirmed"].map((s,i)=>'<li class="'+(i<at?"done":i===at?"now":"")+'"'+(i===at?' aria-current="step"':'')+'>'+s+'</li>').join("")+'</ol>';
+}
+function mood(plan){
+ const el=$("bubble");if(!el||!state)return;
+ const greet={draft:"Here’s your plan — have a look below, then approve once.",checkout:"Waiting for your payment approval. I’ll check as soon as you’re back.",completed:"All booked! Your receipts are saved in Activity.",declined:"No worries — nothing was charged. Ask me again anytime.",advice:"I’ve answered below. Want me to book anything?",unavailable:"I couldn’t find that in the demo catalog — try one of the quick taps."};
+ el.textContent=document.body.classList.contains("thinking")?"Give me a moment — checking prices, vouchers and your budget…":plan?(plan.reminder?"Reminder noted. I’ll nudge you on time.":greet[plan.status]||greet.draft):"Hi! I can plan food, rides, flights and shopping in one go.";
+}
+function renderFacts(){
+ const box=$("facts");if(!box||!state)return;const m=state.memory;
+ box.innerHTML=[m.budget?"💰 Budget "+money(m.budget):"💰 No budget cap",m.mild?"🌿 Mild food":"🌶️ Any spice",window.kawanArea?"📍 "+window.kawanArea:""].filter(Boolean).map(x=>'<li>'+escapeHTML(x)+'</li>').join("");
+}
+window.renderFacts=renderFacts;
+function count(){const n=$("prompt").value.length,c=$("count");c.textContent=n+" / 800";c.classList.toggle("near",n>700)}
+$("prompt").addEventListener("input",count);
+function greeting(){const h=Number(new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kuala_Lumpur",hour:"numeric",hourCycle:"h23"}).format(new Date()));return h<5?"Good night":h<12?"Good morning":h<18?"Good afternoon":"Good evening"}
 function renderPlan(){
  const plan=state.plans.find(p=>p.id===active);
  const view=$("planview");
- if(!plan){view.innerHTML="";return}
+ mood(plan);
+ if(!plan){view.innerHTML=howItWorks();return}
  if(plan.reminder){view.innerHTML=reminderCard(plan);return}
  const who=escapeHTML(state.memory.name||"Pip");
  if(["advice","unavailable"].includes(plan.status)){view.innerHTML='<article class="panel reply"><div class="receipt-head"><h2>'+who+' says</h2><span class="pill">'+escapeHTML(statusText[plan.status])+'</span></div><p class="asked">“'+escapeHTML(plan.prompt)+'”</p>'+brief(plan.answer)+feedbackBox(plan)+'</article>';return}
@@ -109,7 +130,7 @@ function renderPlan(){
  if(plan.status==="completed")banner='<div class="banner ok">✅ Paid and confirmed. Your receipts are saved in Activity.</div>';
  if(plan.status==="declined")banner='<div class="banner bad">Payment was declined, so no orders were placed. Ask again to start a fresh plan.</div>';
  const receipts=plan.operations.filter(o=>o.reference&&o.status!=="pending");
- view.innerHTML='<article class="panel plan-card status-'+escapeHTML(plan.status)+'"><div class="receipt-head"><h2>Your plan</h2><span class="pill">'+escapeHTML(statusText[plan.status]||plan.status)+'</span></div><p class="asked">“'+escapeHTML(plan.prompt)+'”</p>'+banner+brief(plan.answer)+lines+'<div class="quote-total"><b>Total</b><strong>'+money(plan.total)+'</strong></div><div class="actions">'+buttons+'</div>'+(receipts.length?'<div class="receipts"><small>RECEIPTS</small>'+receipts.map(o=>'<p>'+(icons[o.provider]||"")+' '+names[o.provider]+' · '+escapeHTML(o.status)+' · <code>'+escapeHTML(o.reference)+'</code></p>').join("")+'</div>':'')+(["completed","draft"].includes(plan.status)?feedbackBox(plan):"")+'</article>';
+ view.innerHTML='<article class="panel plan-card status-'+escapeHTML(plan.status)+'"><div class="receipt-head"><h2>Your plan</h2><span class="pill">'+escapeHTML(statusText[plan.status]||plan.status)+'</span></div><p class="asked">“'+escapeHTML(plan.prompt)+'”</p>'+stepper(plan.status)+banner+brief(plan.answer)+lines+'<div class="quote-total"><b>Total</b><strong>'+money(plan.total)+'</strong></div><div class="actions">'+buttons+'</div>'+(receipts.length?'<div class="receipts"><small>RECEIPTS</small>'+receipts.map(o=>'<p>'+(icons[o.provider]||"")+' '+names[o.provider]+' · '+escapeHTML(o.status)+' · <code>'+escapeHTML(o.reference)+'</code></p>').join("")+'</div>':'')+(["completed","draft"].includes(plan.status)?feedbackBox(plan):"")+'</article>';
 }
 document.addEventListener("submit",event=>{
  const form=event.target.closest("form[data-reminder]");
@@ -145,16 +166,16 @@ async function refresh(){
  const f=$("prefs").elements;f.nickname.value=m.name;f.budget.value=m.budget?m.budget/100:"";f.mild.checked=!!m.mild;
  $("history").innerHTML=state.plans.length?state.plans.map(statusRow).join(""):'<div class="empty"><p>Your plans and receipts will appear here after your first request.</p><a class="action" href="#desk">Ask '+escapeHTML(m.name)+' something →</a></div>';
  $("services").innerHTML=Object.entries(state.providers).map(([key,mode])=>'<div class="row"><span class="svc-icon" aria-hidden="true">'+icons[key]+'</span><div class="grow"><b>'+names[key]+'</b></div><span class="pill">'+escapeHTML(mode)+'</span></div>').join("");
- renderPlan();window.updateServices?.()
+ renderFacts();renderPlan();window.updateServices?.()
 }
 async function run(button,task){
  if(button?.disabled)return;if(button)button.disabled=true;$("notice").textContent="";
- try{await task()}catch(e){$("notice").textContent=e.message}finally{if(button)button.disabled=false;$("petstate").textContent="Ready to help";document.body.classList.remove("thinking")}
+ try{await task()}catch(e){$("notice").textContent=e.message}finally{if(button)button.disabled=false;$("petstate").textContent="Ready to help";document.body.classList.remove("thinking");mood(state?.plans.find(p=>p.id===active))}
 }
 $("composer").onsubmit=e=>{e.preventDefault();run($("planbtn"),async()=>{
  const prompt=$("prompt").value.trim();const area=window.kawanArea||"";let entry=JSON.parse(sessionStorage.getItem("kawan.v5.intent")||"null");
  if(!entry||entry.prompt!==prompt||entry.area!==area){entry={prompt,area,key:crypto.randomUUID()};sessionStorage.setItem("kawan.v5.intent",JSON.stringify(entry))}
- $("petstate").textContent="Thinking…";document.body.classList.add("thinking");active=null;
+ $("petstate").textContent="Thinking…";document.body.classList.add("thinking");active=null;mood();
  const timer=thinking();$("planview").scrollIntoView({behavior:"smooth",block:"nearest"});
  let p;try{p=await api("/api/plans",entry)}catch(err){sessionStorage.removeItem("kawan.v5.intent");$("planview").innerHTML="";throw err}finally{clearInterval(timer)}
  active=p.id;localStorage.setItem("kawan.plan",active);await refresh();if(state.plans.find(row=>row.id===active)?.reminder)await loadAlarms();$("planview").scrollIntoView({behavior:"smooth",block:"nearest"})
@@ -162,7 +183,7 @@ $("composer").onsubmit=e=>{e.preventDefault();run($("planbtn"),async()=>{
 $("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();$("composer").requestSubmit()}});
 $("prefs").onsubmit=e=>{e.preventDefault();run(e.submitter,async()=>{const f=$("prefs").elements;await api("/api/preferences",{name:f.nickname.value,budget:Math.round(Number(f.budget.value)*100),mild:f.mild.checked});sessionStorage.removeItem("kawan.v5.intent");await refresh();$("notice").textContent="Preferences saved."})};
 document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;
- if(b.dataset.prompt){$("prompt").value=b.dataset.prompt;$("prompt").focus();if(b.dataset.go!==undefined)$("composer").requestSubmit()}
+ if(b.dataset.prompt){$("prompt").value=b.dataset.prompt;count();$("prompt").focus();if(b.dataset.go!==undefined)$("composer").requestSubmit()}
  if(b.dataset.open){active=b.dataset.open;localStorage.setItem("kawan.plan",active);location.hash="desk";renderPlan();requestAnimationFrame(()=>$("planview").scrollIntoView({block:"nearest"}))}
  if(b.dataset.job)run(b,async()=>{let order;try{order=await api("/api/plans/"+active+"/"+b.dataset.job,{})}finally{await refresh()}const payment=order.operations.find(o=>o.provider==="payment");if(b.dataset.job==="checkout"&&payment?.status==="pending")location.assign(payment.checkout_url);else if(b.dataset.job==="sync"&&order.status==="checkout")$("notice").textContent="Payment is still waiting for approval. Open checkout to approve it."})
 });
@@ -182,4 +203,4 @@ async function autoSync(){
  }finally{syncing=false}
 }
 document.addEventListener("visibilitychange",autoSync);window.addEventListener("focus",autoSync);
-window.addEventListener("hashchange",route);$("today").textContent=new Date().toLocaleDateString("en-MY",{weekday:"long",day:"numeric",month:"long"});route();run(null,async()=>{await refresh();await autoSync()});
+window.addEventListener("hashchange",route);$("today").textContent=new Date().toLocaleDateString("en-MY",{timeZone:"Asia/Kuala_Lumpur",weekday:"long",day:"numeric",month:"long"});$("greet").textContent=greeting();route();run(null,async()=>{await refresh();await autoSync()});

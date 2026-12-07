@@ -2,6 +2,15 @@
 
 Run a deployable hackathon website with a companion, persistent preferences, multi-service plans, activity history, three merchant APIs and a separate payment sandbox. Requires Python 3.10 or later. Includes all frontend assets. Install requirements.txt for optional background notifications.
 
+## What's new in v7 (UI/UX)
+
+- **Design system**: one set of colour/spacing tokens, Fraunces + DM Sans type, and automatic **dark mode**.
+- **Composer first**: the request box leads the desk, with Speak, language and area as one toolbar and a live character count.
+- **A companion that reacts**: Pip blinks and floats, and a speech bubble says what is happening (thinking, waiting for payment, booked). Memory chips show budget, spice and area.
+- **Progress stepper** on every plan: Review plan → Pay once → Confirmed.
+- **How it works** cards before the first plan, and service cards with icons.
+- **App-style mobile**: bottom tab bar with icons, swipeable quick taps and a compact companion card.
+
 ## What's new in v6
 
 - **Book rides by chat.** "Book a Grab from UTM to JB Sentral", "dari UTM ke JB Sentral naik grab" or "从UTM打车到新山关卡" now produce a payable demo ride. A missing pickup or destination gets one clear follow-up question.

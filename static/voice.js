@@ -14,7 +14,7 @@
   function end(rec) {
     if(current!==rec)return;
     current=null;
-    mic.textContent="Use microphone";
+    mic.querySelector("span").textContent="Speak";
     mic.setAttribute("aria-pressed","false");
     language.disabled=false;
     prompt.readOnly=false;
@@ -33,7 +33,7 @@
     prompt.readOnly=true;
     document.querySelector("#planbtn").disabled=true;
     mic.setAttribute("aria-pressed","true");
-    mic.textContent="Stop listening";
+    mic.querySelector("span").textContent="Stop";
     status.textContent="Allow microphone access when prompted.";
     rec.onstart=()=>{status.textContent="Listening…"};
     rec.onresult=e=>{
