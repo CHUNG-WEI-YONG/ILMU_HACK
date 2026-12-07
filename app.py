@@ -17,6 +17,7 @@ from http.cookies import SimpleCookie
 import threading
 import urllib.error
 from urllib.parse import urlsplit, parse_qs
+import time
 import uuid
 from datetime import datetime
 import database
@@ -25,12 +26,39 @@ from assistant_plan import respond, flight_rows
 from config import configure
 import providers as p
 import alarms
+import insights
 import workflows
 
 ROOT = Path(__file__).resolve().parent
 APP = ""
 DEMO = ""
 DEMO_KEY = secrets.token_urlsafe(24)
+RATE_WINDOW, RATE_LIMIT = 600, int(os.getenv("KAWAN_RATE_LIMIT", "30"))
+_recent, _recent_lock = {}, threading.Lock()
+
+def allow_request(who):
+    """Per-visitor sliding window so one tab or script cannot drain the shared ILMU quota."""
+    now = time.monotonic()
+    with _recent_lock:
+        stamps = [t for t in _recent.get(who, []) if now - t < RATE_WINDOW]
+        if len(stamps) >= RATE_LIMIT:
+            _recent[who] = stamps
+            return False
+        stamps.append(now)
+        _recent[who] = stamps
+        if len(_recent) > 5000:
+            for key in [k for k, v in _recent.items() if not v or now - v[-1] > RATE_WINDOW]:
+                _recent.pop(key, None)
+        return True
+
+def keep_awake(stop, url, every):
+    """Free hosts sleep after idle time; a light /health ping keeps first visits instant."""
+    import urllib.request
+    while not stop.wait(every):
+        try:
+            urllib.request.urlopen(url, timeout=20).close()
+        except OSError:
+            pass
 
 def encoded(obj):
     return json.dumps(obj, sort_keys=True, separators=(",",":"), ensure_ascii=False)
@@ -56,6 +84,7 @@ def draft(data):
     require(trip is None or isinstance(trip,dict),"Invalid trip settings")
     request_text=encoded([prompt,area,trip]) if trip else encoded([prompt,area]) if area else prompt
     require(re.fullmatch("[a-zA-Z0-9-]{12,80}",key) and 1 <= len(prompt) <= 800,"Invalid request or request key")
+    require(allow_request(visitor.get() or "local"),"You're sending requests very quickly. Please wait a few minutes and try again.",429)
     # Record the claim before planning, including before any remote model call.
     with transaction() as db:
         old = db.execute("SELECT * FROM intents WHERE id=?", (key,)).fetchone()
@@ -83,7 +112,10 @@ def draft(data):
         with transaction() as db:
             db.execute("INSERT INTO planning_errors VALUES(?,?)",(key,message))
         raise Problem(message) from err
-    return save_plan(prompt,answer,items,key,reminder=alarm if alarm and alarm["status"]!="info" else None)
+    saved=save_plan(prompt,answer,items,key,reminder=alarm if alarm and alarm["status"]!="info" else None)
+    insights.log("plan","+".join(sorted({i["provider"] for i in items})) or ("reminder" if alarm else "chat"))
+    if alarm and alarm["status"]=="saved":insights.log("reminder")
+    return saved
 
 def store_reminder(db,pid,reminder):
     if reminder["status"]=="saved":
@@ -103,6 +135,7 @@ def finish_reminder(pid,data):
             spec.update(status="saved",due=int(date.timestamp()))
             store_reminder(db,pid,spec)
             db.execute("UPDATE responses SET answer='Reminder saved.' WHERE id=?",(pid,))
+            insights.log("reminder")
     return {"id":pid}
 
 def save_plan(prompt,answer,items,key=None,reminder=None):
@@ -252,7 +285,9 @@ def checkout(pid, start):
                 return read_plan(pid)
         status="completed"
     with transaction() as db:
-        db.execute("UPDATE plans SET status=? WHERE id=?",(status,pid))
+        changed=db.execute("UPDATE plans SET status=? WHERE id=? AND status<>?",(status,pid,status)).rowcount
+    if changed and status=="completed":
+        insights.log("order","+".join(sorted({i["provider"] for i in order["items"]})))
     return read_plan(pid)
 
 class Handler(BaseHTTPRequestHandler):
@@ -312,7 +347,7 @@ class Handler(BaseHTTPRequestHandler):
         if not post and path=="/api/state":
             with transaction() as db:
                 ids=[r[0] for r in db.execute("SELECT id FROM plans ORDER BY rowid DESC LIMIT 50")]
-            return self.output(dict(memory=memory(),plans=[read_plan(i) for i in ids],providers={k:("Demo" if p.base(k).startswith(DEMO+"/") else "Configured") for k in p.NAMES},model="ILMU companion" if p.base("model") else "Demo companion"))
+            return self.output(dict(memory=memory(),plans=[read_plan(i) for i in ids],feedback=insights.ratings(),providers={k:("Demo" if p.base(k).startswith(DEMO+"/") else "Configured") for k in p.NAMES},model="ILMU companion" if p.base("model") else "Demo companion"))
         if post and path=="/api/preferences":
             name=data.get("name","").strip()
             budget=data.get("budget")
@@ -328,7 +363,15 @@ class Handler(BaseHTTPRequestHandler):
         if path=="/api/reminders" and not post:
             return self.output({"alarms":alarms.listing(),"push_key":self.server.push_key if hasattr(self.server,"push_key") else ""})
         if post and path=="/api/reminders":
-            return self.output({"id":alarms.add(data["due"],data["title"])})
+            ident=alarms.add(data["due"],data["title"])
+            insights.log("reminder")
+            return self.output({"id":ident})
+        if post and path=="/api/feedback":
+            pid=data.get("id","")
+            require(re.fullmatch("[a-f0-9]{24}",pid) and read_plan(pid),"Plan not found",404)
+            return self.output(insights.rate(pid,data.get("rating"),data.get("comment","")))
+        if not post and path=="/api/insights":
+            return self.output(insights.summary())
         if post and path=="/api/reminders/due":
             return self.output({"alerts":alarms.claim_due()})
         if post and path=="/api/reminders/subscribe":
@@ -353,11 +396,14 @@ class Handler(BaseHTTPRequestHandler):
         m=re.fullmatch(r"/api/plans/([a-f0-9]{24})/(checkout|sync)",path)
         if post and m:
             return self.output(checkout(m[1],m[2]=="checkout"))
-        return self.asset(path,post,["index.html","style.css","ui.js","voice.js","services.js","extras.js","sw.js"])
+        if not post and path in ("/","/index.html"):
+            insights.log("visit")
+        return self.asset(path,post,["index.html","style.css","ui.js","voice.js","services.js","extras.js","insights.js","sw.js","icon.svg","manifest.webmanifest"])
     def asset(self,path,post,allowed):
         name=path.lstrip("/") or "index.html"
         require(not post and name in allowed,"Not found",404)
-        self.output((ROOT/"static"/name).read_bytes(),mime=(mimetypes.guess_type(name)[0] or "text/plain")+"; charset=utf-8")
+        mime={"webmanifest":"application/manifest+json","svg":"image/svg+xml"}.get(name.rsplit(".",1)[-1]) or mimetypes.guess_type(name)[0] or "text/plain"
+        self.output((ROOT/"static"/name).read_bytes(),mime=mime+"; charset=utf-8")
     def sandbox(self,path,post,data):
         if path in ("/checkout/decision","/checkout/details") and post:
             oid=data.get("id","")
@@ -452,6 +498,7 @@ def servers(port=None, sandbox_port=None, hosted=False):
     global APP,DEMO
     init()
     alarms.init()
+    insights.init()
     with bind_listener("Website", "0.0.0.0" if hosted else "127.0.0.1",
                        8765 if port is None else port, port is None and not hosted) as main, \
          bind_listener("Demo API", "127.0.0.1", 8766 if sandbox_port is None else sandbox_port,
@@ -462,6 +509,9 @@ def servers(port=None, sandbox_port=None, hosted=False):
         main.push_key=alarms.push_key()
         stop=threading.Event()
         if main.push_key:threading.Thread(target=alarms.worker,args=(stop,),daemon=True).start()
+        public=os.getenv("KAWAN_KEEPALIVE_URL") or os.getenv("RENDER_EXTERNAL_URL","")
+        if hosted and public.startswith("https://") and os.getenv("KAWAN_KEEPALIVE","1")!="0":
+            threading.Thread(target=keep_awake,args=(stop,public.rstrip("/")+"/health",int(os.getenv("KAWAN_KEEPALIVE_SECONDS","600"))),daemon=True).start()
         main.hosted=hosted
         main.public_hosts={v.strip() for key in ("REPLIT_DEV_DOMAIN","REPLIT_DOMAINS","KAWAN_PUBLIC_HOST") for v in os.getenv(key,"").split(",") if v.strip()}
         demo.is_sandbox=True

@@ -228,6 +228,53 @@ class Workflow(unittest.TestCase):
             self.assertEqual(app.read_plan(self.draft("Find chicken rice"))["total"],1250)
             self.assertEqual(calls[0]["model"],"test-model")
 
+    def test_chat_ride_booking_is_payable(self):
+        order=app.read_plan(self.draft("Book a Grab from UTM to JB Sentral at 3pm"))
+        self.assertEqual(order["status"],"draft")
+        self.assertEqual(order["items"][0]["details"],{"pickup":"UTM","destination":"JB Sentral"})
+        oid,token=self.checkout(order["id"])
+        self.post("/checkout/decision",{"id":oid,"token":token,"decision":"paid"})
+        self.assertEqual(self.post("/api/plans/"+order["id"]+"/sync",{})[1]["status"],"completed")
+        self.assertEqual(app.read_plan(self.draft("从UTM打车到新山关卡"))["items"][0]["details"]["destination"],"新山关卡")
+        self.assertEqual(app.read_plan(self.draft("Grab from UTM to JB Sentral under RM10"))["items"],[])
+        self.assertEqual(app.read_plan(self.draft("I need a taxi to KL Sentral"))["items"],[])
+
+    def test_feedback_and_insights(self):
+        pid=self.draft("Find chicken rice")
+        self.assertEqual(self.post("/api/feedback",{"id":pid,"rating":1,"comment":"Quick and easy"}),(200,{"saved":True}))
+        self.assertEqual(self.post("/api/feedback",{"id":pid,"rating":5})[0],400)
+        self.assertEqual(self.post("/api/feedback",{"id":"0"*24,"rating":1})[0],404)
+        self.assertEqual(request(app.APP+"/api/state")[1]["feedback"][pid],1)
+        stats=request(app.APP+"/api/insights")[1]
+        self.assertGreaterEqual(stats["plans"],1)
+        self.assertIn("Quick and easy",[c["comment"] for c in stats["comments"]])
+
+    def test_ilmu_outage_falls_back_to_catalog(self):
+        import assistant_plan
+        def down(*args,**kwargs):
+            raise TimeoutError("model timed out")
+        with patch.dict(os.environ,{"KAWAN_MODEL_URL":"https://example.com/v1","KAWAN_MODEL_NAME":"m"}),patch.object(assistant_plan,"remote",down):
+            answer,items=assistant_plan.respond("Find chicken rice",app.memory())
+        self.assertEqual([i["id"] for i in items],["g1"])
+        self.assertIn(assistant_plan.OFFLINE_NOTE,answer)
+        bad={"choices":[{"message":{"content":"{not json"}}]}
+        with patch.dict(os.environ,{"KAWAN_MODEL_URL":"https://example.com/v1","KAWAN_MODEL_NAME":"m"}),patch.object(assistant_plan,"remote",return_value=bad):
+            self.assertEqual(assistant_plan.respond("{chicken rice",app.memory())[1][0]["id"],"g1")
+
+    def test_rate_limit_and_pwa_assets(self):
+        with patch.object(app,"RATE_LIMIT",2):
+            self.assertEqual([app.allow_request("rate-test") for _ in range(3)],[True,True,False])
+        self.assertTrue(app.allow_request("someone-else"))
+        with urllib.request.urlopen(app.APP+"/manifest.webmanifest",timeout=10) as r:
+            self.assertTrue(r.headers["Content-Type"].startswith("application/manifest+json"))
+            self.assertEqual(json.load(r)["short_name"],"Kawan")
+
+    def test_model_summary_is_one_sentence(self):
+        import workflows
+        self.assertEqual(workflows.one_sentence("Two meals and a ride. Details:\n- 08:00 Breakfast"),"Two meals and a ride.")
+        long="A"*50+". "+"B"*300
+        self.assertEqual(workflows.one_sentence(long),"A"*50+".")
+
     def test_dotenv_server_settings(self):
         from config import configure
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{},clear=True):

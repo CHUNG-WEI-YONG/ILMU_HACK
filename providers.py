@@ -48,7 +48,7 @@ def remote(key, path, payload=None, operation=None):
         headers["Content-Type"] = "application/json"
         data = json.dumps(payload).encode()
     req = urllib.request.Request(url + path, data=data, headers=headers)
-    with urllib.request.build_opener(NoRedirect()).open(req, timeout=90 if key=="model" else 12) as response:
+    with urllib.request.build_opener(NoRedirect()).open(req, timeout=int(os.getenv("KAWAN_MODEL_TIMEOUT","30")) if key=="model" else 12) as response:
         return json.loads(response.read(512000))
 
 def offers(key):
